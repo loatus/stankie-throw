@@ -28,6 +28,7 @@ canvas{width:100%;height:110px;display:block;margin:6px 0}
 #cal{font-size:15px;margin:4px 0 0}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px;font-style:italic;color:var(--mute)}
 .row input{width:4.2em;font:16px Georgia,serif;padding:4px 6px;border:1px solid var(--line);background:transparent;color:var(--ink)}
+#link{font-size:15px;margin:0 0 8px;padding:6px 10px;border:1px solid var(--line);background:#fff8ec}#link b{font-weight:400;color:var(--accent)}
 #msg{font-style:italic;color:var(--accent);font-size:14px;min-height:1.2em}
 </style>
 </head>
@@ -36,6 +37,7 @@ canvas{width:100%;height:110px;display:block;margin:6px 0}
 <p class="sub">Hold the phone like a coin. Press and hold the panel with your thumb, swing underarm, and lift your thumb to let go.</p>
 <button id="start">Start the sensors</button>
 <p id="msg"></p>
+<p id="link" hidden></p>
 <div id="grip"><div><b>Hold to grip</b><span>lift your thumb to release</span></div><div id="live"></div></div>
 <div id="res">
   <div>speed at release<strong id="rV">–</strong></div>
@@ -57,7 +59,7 @@ canvas{width:100%;height:110px;display:block;margin:6px 0}
 /* The phone's gyroscope gives how fast the hand turns; for an underarm swing the hand moves on an arc round the shoulder,
    so hand speed ≈ turn rate × arm length. The tilt of the phone at the moment the thumb lifts gives the launch angle.
    The landing distance is the plain projectile range for that speed and angle, released from waist height. */
-const $=i=>document.getElementById(i),G=9.81,T=[],iOS=/iPhone|iPad|iPod/.test(navigator.userAgent);let on=false,gripping=false,t0=0,buf=[],nS=0,s0=0,last=null,cal=null,beta=null;
+const $=i=>document.getElementById(i),G=9.81,T=[],iOS=/iPhone|iPad|iPod/.test(navigator.userAgent);let CALUSE='release',on=false,gripping=false,t0=0,buf=[],nS=0,s0=0,last=null,cal=null,beta=null;
 const arm=()=>Math.max(.3,+$('arm').value||.65),tgt=()=>Math.max(.5,+$('tgt').value||3);
 function motion(e){const t=performance.now()/1000,r=e.rotationRate||{},g=e.accelerationIncludingGravity||{},a=e.acceleration||{};
   const w=Math.hypot(r.alpha||0,r.beta||0,r.gamma||0);   // deg/s
@@ -76,9 +78,9 @@ async function start(){$('msg').textContent='';
 $('start').onclick=start;
 const grip=$('grip');
 grip.addEventListener('pointerdown',e=>{e.preventDefault();if(!on){start();return;}gripping=true;buf=[];t0=performance.now()/1000;grip.classList.add('on');try{navigator.vibrate&&navigator.vibrate(15);}catch(_){}});
-const lift=e=>{if(!gripping)return;gripping=false;grip.classList.remove('on');release();};
+const lift=e=>{if(!gripping)return;gripping=false;grip.classList.remove('on');release();};   /* release is looked up at lift time, so the game link can wrap it */
 grip.addEventListener('pointerup',lift);grip.addEventListener('pointercancel',lift);
-function release(){const tr=performance.now()/1000;if(buf.length<5){$('msg').textContent='Too short to read: hold, swing, then lift.';return;}$('msg').textContent='';
+var release=function(){const tr=performance.now()/1000;if(buf.length<5){$('msg').textContent='Too short to read: hold, swing, then lift.';return;}$('msg').textContent='';
   // the release speed: the turn rate over the last 60 ms before the thumb lifted
   const tail=buf.filter(s=>s.t>tr-.06),wRel=(tail.length?tail:buf.slice(-3)).reduce((m,s)=>m+s.w,0)/(tail.length||3),wPk=Math.max(...buf.map(s=>s.w));
   const v=wRel*Math.PI/180*arm(),wBurst=Math.max(...buf.filter(s=>s.t>tr-.35).map(s=>s.w),wRel),vPk=wBurst*Math.PI/180*arm();   // the peak of the final burst (last 0.35 s): less sensitive to the exact moment the thumb lifts
@@ -87,12 +89,12 @@ function release(){const tr=performance.now()/1000;if(buf.length<5){$('msg').tex
   const th=Math.max(-10,Math.min(80,ang))*Math.PI/180,h=.9,range=v=>{const vy=v*Math.sin(th),vx=v*Math.cos(th);return vx*(vy+Math.sqrt(vy*vy+2*G*h))/G;},d=range(v),dp=range(vPk);
   const r={v,vPk,ang,d,dp,wPk,dur:tr-t0,curve:buf.map(s=>[s.t-t0,s.w])};T.unshift(r);if(T.length>10)T.pop();
   $('rV').textContent=v.toFixed(2)+' m/s';$('rP').textContent=vPk.toFixed(2)+' m/s';$('rA').textContent=Math.round(ang)+'°';$('rD').textContent=(cal?d*cal:d).toFixed(2)+' m';$('rW').textContent=Math.round(wPk)+'°/s';$('rT').textContent=(tr-t0).toFixed(2)+' s';
-  draw(r);summary();}
+  draw(r);summary();};
 /* after three throws the page works out the gain that would make your usual throw reach the target, as the game would */
 function spread(a){const m=a.reduce((x,y)=>x+y,0)/a.length;return Math.round(Math.sqrt(a.reduce((x,y)=>x+(y-m)**2,0)/a.length)/m*100);}
 /* after three throws: how much each way of reading the speed varies, and the gain that makes your usual throw reach the target, from the steadier one */
 function summary(){$('rN').textContent=T.length;$('hist').textContent=T.length?'would land, by release · by burst: '+T.slice(0,6).map(r=>(cal?r.d*cal:r.d).toFixed(2)+'·'+(cal?r.dp*cal:r.dp).toFixed(2)).join('  '):'';
-  if(T.length>=3){const n=Math.min(8,T.length),a=T.slice(0,n).map(r=>r.d),b=T.slice(0,n).map(r=>r.dp),sa=spread(a),sb=spread(b),use=sb<=sa?b:a,s=[...use].sort((x,y)=>x-y);cal=tgt()/s[Math.floor(s.length/2)];
+  if(T.length>=3){const n=Math.min(8,T.length),a=T.slice(0,n).map(r=>r.d),b=T.slice(0,n).map(r=>r.dp),sa=spread(a),sb=spread(b),use=sb<=sa?b:a,s=[...use].sort((x,y)=>x-y);cal=tgt()/s[Math.floor(s.length/2)];CALUSE=sb<=sa?'burst':'release';
     $('cal').innerHTML=`Over your last ${n} throws, speed <i>at release</i> varies by <b>±${sa}%</b>; the <i>peak of the burst</i> by <b>±${sb}%</b>. ${sb<sa?'The burst is steadier':'Release is steadier'}, so the dial uses it: your usual throw is scaled by ${cal.toFixed(2)} to reach ${tgt()} m.`;}
   else $('cal').textContent=`${3-T.length} more throw${T.length===2?'':'s'} to compare the two readings and dial in the force.`;}
 function draw(r){const c=$('plot'),dpr=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=W*dpr;c.height=H*dpr;const g=c.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,W,H);
@@ -102,6 +104,30 @@ function draw(r){const c=$('plot'),dpr=devicePixelRatio||1,W=c.clientWidth,H=c.c
   g.fillStyle='#6a5a48';g.font='italic 12px Georgia';g.fillText('turn rate through the swing · release at the right edge',4,12);}
 $('clear').onclick=()=>{T.length=0;cal=null;summary();$('plot').getContext('2d').clearRect(0,0,9999,9999);for(const i of['rV','rP','rA','rD','rW','rT'])$(i).textContent='–';};
 $('tgt').onchange=summary;summary();
+
+/* ---------- paired with the game: the page was opened from the game's QR code (?g=its code). Thumb down sends "grip"; lifting it sends the throw's
+   distance in metres, scaled by your dial-in. The first three throws only dial in; after that every pitch goes to the game. ---------- */
+const GAME=new URLSearchParams(location.search).get('g');let conn=null,myTurn=false;
+function linkTxt(t){const e=$('link');e.hidden=false;e.innerHTML=t;}
+function send(m){try{conn&&conn.open&&conn.send(m);}catch(_){}}
+function loadJS(src){return new Promise((res,rej)=>{const e=document.createElement('script');e.src=src;e.onload=res;e.onerror=rej;document.head.appendChild(e);});}
+async function pair(){linkTxt('Linking to the game…');
+  try{if(!window.Peer){try{await loadJS('https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js');}catch(_){await loadJS('https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js');}}}
+  catch(_){linkTxt('Could not reach the link service. Check the phone has internet, then reload.');return;}
+  const peer=new Peer();peer.on('error',err=>linkTxt('Link trouble ('+(err&&err.type||err)+'). Reload this page, or press Pair a phone again in the game.'));
+  peer.on('open',()=>{conn=peer.connect(GAME,{reliable:true});
+    conn.on('open',()=>{linkTxt('<b>Linked to the game.</b> '+(T.length>=3?'Pitch when it is your turn.':'Start the sensors, then make three practice throws to dial in.'));sendCal();});
+    conn.on('data',m=>{if(!m)return;if(m.k==='turn'){myTurn=m.my;if(T.length>=3)linkTxt('<b>Linked.</b> '+m.txt);}else if(m.k==='note')linkTxt('<b>Linked.</b> '+m.txt);});
+    conn.on('close',()=>linkTxt('The game has closed the link. Press Pair a phone in the game and scan again.'));});}
+function sendCal(){send({k:'cal',n:Math.min(3,T.length),done:T.length>=3&&!!cal});}
+if(GAME){pair();
+  grip.addEventListener('pointerdown',()=>{if(on&&T.length>=3)send({k:'grip'});});
+  const sendThrow=()=>{const r=T[0];if(!r||!conn)return;
+    if(T.length<=3&&!r.sent){r.sent=1;sendCal();if(T.length<3)linkTxt(`<b>Linked.</b> Practice throw ${T.length} of 3 done.`);else linkTxt('<b>Dialled in.</b> Every pitch now goes to the game.');return;}
+    const use=r.use==='burst'?r.dp:r.d;send({k:'throw',d:use*cal,v:r.v,ang:r.ang});};
+  const _rel=release;release=function(){const before=T[0];_rel();if(!T[0]||T[0]===before){send({k:'cancel'});return;}T[0].use=CALUSE;sendThrow();};   /* a new throw is a new first entry (the list keeps only ten) */
+  $('clear').addEventListener('click',()=>{linkTxt('<b>Linked.</b> Throws cleared: three practice throws to dial in again.');sendCal();});}
+
 }
 </script>
 </body>
