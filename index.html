@@ -20,7 +20,7 @@ button.link{border:none;text-decoration:underline;text-underline-offset:4px;colo
 #grip b{display:block;font-weight:400;font-size:26px;letter-spacing:.12em;text-transform:uppercase}
 #grip span{font-style:italic;font-size:15px}
 #live{position:absolute;left:10px;bottom:8px;font-size:13px;font-style:italic;opacity:.8}
-#res{margin:12px 0 4px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 10px}
+#res{margin:12px 0 4px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px 0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 8px}#res strong{font-size:20px!important}
 #res div{font-style:italic;font-size:13px;color:var(--mute)}
 #res strong{display:block;font:400 24px/1.15 Georgia,serif;color:var(--ink);font-style:normal}
 canvas{width:100%;height:110px;display:block;margin:6px 0}
@@ -38,10 +38,12 @@ canvas{width:100%;height:110px;display:block;margin:6px 0}
 <p id="msg"></p>
 <div id="grip"><div><b>Hold to grip</b><span>lift your thumb to release</span></div><div id="live"></div></div>
 <div id="res">
-  <div>hand speed<strong id="rV">–</strong></div>
+  <div>speed at release<strong id="rV">–</strong></div>
+  <div>peak of the burst<strong id="rP">–</strong></div>
   <div>angle at release<strong id="rA">–</strong></div>
   <div>would land<strong id="rD">–</strong></div>
   <div>peak turn<strong id="rW">–</strong></div>
+  <div>throws<strong id="rN">0</strong></div>
   <div>swing time<strong id="rT">–</strong></div>
   <div>sensor rate<strong id="rHz">–</strong></div>
 </div>
@@ -79,24 +81,26 @@ grip.addEventListener('pointerup',lift);grip.addEventListener('pointercancel',li
 function release(){const tr=performance.now()/1000;if(buf.length<5){$('msg').textContent='Too short to read: hold, swing, then lift.';return;}$('msg').textContent='';
   // the release speed: the turn rate over the last 60 ms before the thumb lifted
   const tail=buf.filter(s=>s.t>tr-.06),wRel=(tail.length?tail:buf.slice(-3)).reduce((m,s)=>m+s.w,0)/(tail.length||3),wPk=Math.max(...buf.map(s=>s.w));
-  const v=wRel*Math.PI/180*arm();
+  const v=wRel*Math.PI/180*arm(),wBurst=Math.max(...buf.filter(s=>s.t>tr-.35).map(s=>s.w),wRel),vPk=wBurst*Math.PI/180*arm();   // the peak of the final burst (last 0.35 s): less sensitive to the exact moment the thumb lifts
   // the launch angle: how far the phone's top edge points above level at release, from gravity in the phone's own axes
   const L=buf[buf.length-1],gn=Math.hypot(L.gx,L.gy,L.gz)||1,ang=L.beta!=null?L.beta:Math.asin(Math.max(-1,Math.min(1,L.gy/gn)))*180/Math.PI;   // the top edge's angle above level
-  const th=Math.max(-10,Math.min(80,ang))*Math.PI/180,h=.9,vy=v*Math.sin(th),vx=v*Math.cos(th),tf=(vy+Math.sqrt(vy*vy+2*G*h))/G,d=vx*tf;
-  const r={v,ang,d,wPk,dur:tr-t0,curve:buf.map(s=>[s.t-t0,s.w])};T.unshift(r);if(T.length>10)T.pop();
-  $('rV').textContent=v.toFixed(2)+' m/s';$('rA').textContent=Math.round(ang)+'°';$('rD').textContent=(cal?d*cal:d).toFixed(2)+' m';$('rW').textContent=Math.round(wPk)+'°/s';$('rT').textContent=(tr-t0).toFixed(2)+' s';
+  const th=Math.max(-10,Math.min(80,ang))*Math.PI/180,h=.9,range=v=>{const vy=v*Math.sin(th),vx=v*Math.cos(th);return vx*(vy+Math.sqrt(vy*vy+2*G*h))/G;},d=range(v),dp=range(vPk);
+  const r={v,vPk,ang,d,dp,wPk,dur:tr-t0,curve:buf.map(s=>[s.t-t0,s.w])};T.unshift(r);if(T.length>10)T.pop();
+  $('rV').textContent=v.toFixed(2)+' m/s';$('rP').textContent=vPk.toFixed(2)+' m/s';$('rA').textContent=Math.round(ang)+'°';$('rD').textContent=(cal?d*cal:d).toFixed(2)+' m';$('rW').textContent=Math.round(wPk)+'°/s';$('rT').textContent=(tr-t0).toFixed(2)+' s';
   draw(r);summary();}
 /* after three throws the page works out the gain that would make your usual throw reach the target, as the game would */
-function summary(){const ds=T.map(r=>r.d);$('hist').textContent=T.length?'last throws: '+T.map(r=>(cal?r.d*cal:r.d).toFixed(2)).join(' · ')+' m':'';
-  if(T.length>=3){const s=[...ds.slice(0,5)].sort((a,b)=>a-b),med=s[Math.floor(s.length/2)],mean=ds.slice(0,5).reduce((a,b)=>a+b,0)/Math.min(5,ds.length),sd=Math.sqrt(ds.slice(0,5).reduce((a,b)=>a+(b-mean)**2,0)/Math.min(5,ds.length));
-    cal=tgt()/med;$('cal').textContent=`Dialled in: your usual throw is scaled by ${cal.toFixed(2)} to reach ${tgt()} m. Your throws vary by ±${Math.round(sd/mean*100)}%.`;}
-  else $('cal').textContent=`${3-T.length} more throw${T.length===2?'':'s'} to dial in the force.`;}
+function spread(a){const m=a.reduce((x,y)=>x+y,0)/a.length;return Math.round(Math.sqrt(a.reduce((x,y)=>x+(y-m)**2,0)/a.length)/m*100);}
+/* after three throws: how much each way of reading the speed varies, and the gain that makes your usual throw reach the target, from the steadier one */
+function summary(){$('rN').textContent=T.length;$('hist').textContent=T.length?'would land, by release · by burst: '+T.slice(0,6).map(r=>(cal?r.d*cal:r.d).toFixed(2)+'·'+(cal?r.dp*cal:r.dp).toFixed(2)).join('  '):'';
+  if(T.length>=3){const n=Math.min(8,T.length),a=T.slice(0,n).map(r=>r.d),b=T.slice(0,n).map(r=>r.dp),sa=spread(a),sb=spread(b),use=sb<=sa?b:a,s=[...use].sort((x,y)=>x-y);cal=tgt()/s[Math.floor(s.length/2)];
+    $('cal').innerHTML=`Over your last ${n} throws, speed <i>at release</i> varies by <b>±${sa}%</b>; the <i>peak of the burst</i> by <b>±${sb}%</b>. ${sb<sa?'The burst is steadier':'Release is steadier'}, so the dial uses it: your usual throw is scaled by ${cal.toFixed(2)} to reach ${tgt()} m.`;}
+  else $('cal').textContent=`${3-T.length} more throw${T.length===2?'':'s'} to compare the two readings and dial in the force.`;}
 function draw(r){const c=$('plot'),dpr=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=W*dpr;c.height=H*dpr;const g=c.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,W,H);
   const pts=r.curve,tm=Math.max(.3,pts[pts.length-1][0]),wm=Math.max(200,...pts.map(p=>p[1]));
   g.strokeStyle='#2a221c';g.lineWidth=1;g.beginPath();g.moveTo(0,H-.5);g.lineTo(W,H-.5);g.stroke();
   g.strokeStyle='#9c4a30';g.lineWidth=2;g.beginPath();pts.forEach(([t,w],i)=>{const x=t/tm*(W-4),y=H-4-w/wm*(H-14);i?g.lineTo(x,y):g.moveTo(x,y);});g.stroke();
   g.fillStyle='#6a5a48';g.font='italic 12px Georgia';g.fillText('turn rate through the swing · release at the right edge',4,12);}
-$('clear').onclick=()=>{T.length=0;cal=null;summary();$('plot').getContext('2d').clearRect(0,0,9999,9999);for(const i of['rV','rA','rD','rW','rT'])$(i).textContent='–';};
+$('clear').onclick=()=>{T.length=0;cal=null;summary();$('plot').getContext('2d').clearRect(0,0,9999,9999);for(const i of['rV','rP','rA','rD','rW','rT'])$(i).textContent='–';};
 $('tgt').onchange=summary;summary();
 }
 </script>
